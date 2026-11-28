@@ -1,0 +1,69 @@
+# Module 8 — Silicon & Chip-Level Reverse Engineering
+
+## Why it matters
+Mask ROMs, microcode and hidden CPU features sit below all your software defenses.
+Understanding chip-level RE tells you what "immutable" and "hardware root of trust"
+really guarantee — and what they don't.
+
+## Concepts
+- **Decapsulation:** remove packaging (fuming nitric acid, or mechanical/laser) to expose the die.
+- **Delayering & imaging:** optical microscope for older nodes, SEM for modern ones.
+- **Mask ROM readout:** bits are physically visible (presence/absence of a transistor, contact or implant). Photograph → detect bits (e.g. `rompar`, `bitract`) → determine bit ordering → disassemble.
+- **Microcode:** many CPUs translate instructions via internal microcode, sometimes encrypted/signed (Intel, AMD) — and sometimes hiding undocumented behaviour.
+
+## Real-world case studies
+
+### 1. Hardware backdoors in x86 CPUs — VIA C3 "Rosenbridge" (Christopher Domas, Black Hat 2018; Embedsys #82)
+Domas found a hidden RISC co-processor ("deeply embedded core") inside VIA C3
+processors — CPUs used in embedded systems, thin clients and ATMs. A special
+instruction sequence (enabled by an undocumented model-specific register bit,
+which on some systems was **enabled by default**) let unprivileged ring-3 code feed
+instructions to the hidden core, which had unrestricted access to memory —
+**user-mode to kernel privilege escalation** in hardware.
+**Lessons:** undocumented silicon features are attack surface; check vendor-default
+MSR/fuse settings; for high-assurance systems, know your silicon's provenance.
+
+### 2. Pulling bits from ROM silicon die images — unknown architecture (Embedsys #94)
+A step-by-step first IC-RE project: photograph a mask ROM, extract the bit matrix,
+work out the bit/word ordering and figure out an unknown instruction set from the
+statistics of the data.
+
+### 3. Reverse-engineering the HP-35 calculator (Embedsys #6)
+The 1972 HP-35's algorithms (e.g. its CORDIC-style trig) recovered from **macro
+photographs** of its ROM. A classic demonstrating that ROM contents are readable
+with a camera.
+
+### 4. Microcode & ROM in modern security
+- **Intel Atom microcode decryption (2020–2022, Ermolov/Goryachy/Sklyarov; Embedsys #110):** using a red-unlock debug mode, researchers extracted the key used to decrypt Intel microcode updates for some Atom/Goldmont parts.
+- **checkm8 (2019, axi0mX):** a use-after-free in the USB DFU code of Apple's **boot ROM** (A5–A11). Unpatchable on hundreds of millions of iPhones — the ultimate "bug in the immutable root of trust".
+- **Nintendo Switch Fusée Gelée (2018, CVE-2018-6242):** a missing length check in the Tegra X1 boot ROM's USB recovery mode → code execution before secure boot. Fixed only in new silicon.
+
+These echo the Nest Hub lesson (Module 5): **USB in the boot ROM is a recurring source of unpatchable bugs.**
+
+## Hands-on
+1. Download a public die image dataset (e.g. from the `siliconpr0n` archive) of a mask ROM.
+2. Use `rompar` to overlay a grid and extract bits.
+3. Try different bit orderings until the output contains plausible opcodes or ASCII strings.
+4. Write a short report: what assumptions about "ROM secrecy" does this invalidate?
+
+## Defender's checklist
+- [ ] Treat boot ROM contents as **public**; never rely on ROM secrecy for security.
+- [ ] Keep boot ROM features minimal (USB/recovery modes are a frequent unpatchable bug source); disable recovery paths via fuses when not needed.
+- [ ] Use silicon with a security certification and published errata; track ROM-level advisories.
+- [ ] Verify vendor-default debug/MSR/fuse configurations on production units.
+
+## Quiz
+1. Why are boot ROM bugs (checkm8, Fusée Gelée) so severe?
+2. What made Rosenbridge exploitable from user mode?
+
+<details><summary>Answers</summary>
+
+1. The ROM is immutable — shipped devices can never be fixed, and the bug sits *before* every signature check.
+2. An undocumented control bit enabling the hidden core was set by default on some systems, and the trigger instruction was executable from ring 3.
+</details>
+
+## Further reading
+- *Hardware backdoors in x86 CPUs* (Embedsys #82)
+- *Pulling Bits From ROM Silicon Die Images: Unknown Architecture* (Embedsys #94)
+- *Reverse-engineering the HP-35* (Embedsys #6)
+- *How the 8086 microcode engine works* (Embedsys #131)
