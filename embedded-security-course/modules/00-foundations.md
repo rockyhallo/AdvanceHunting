@@ -30,6 +30,65 @@ theme in nearly every case study.
 4. List attackers: remote, local network, physical with 5 minutes, physical with a lab.
 5. For each asset × attacker: what's the cheapest path? That's what you fix first.
 
+## Diagrams & algorithms
+
+### Figure 0.1: The kill chain and where each defense cuts it
+
+```mermaid
+flowchart LR
+    R["1. Recon<br/>open case, read chips"] --> D["2. Debug access<br/>UART / JTAG / SWD"]
+    D --> X["3. Firmware extraction<br/>debug, bootloader, chip-off"]
+    X --> A["4. Analysis<br/>binwalk, Ghidra, emulation"]
+    A --> E["5. Exploitation<br/>memory bugs, glitching"]
+    E --> F{"Fleet impact?"}
+    F -- "shared secrets" --> BAD["All devices compromised<br/>(BORE)"]
+    F -- "per-device keys" --> OK["One device compromised"]
+
+    d1["Fused debug lock /<br/>authenticated debug"] -. blocks .-> D
+    d2["Read-out protection +<br/>encrypted flash"] -. blocks .-> X
+    d3["Secure coding,<br/>fuzzing, MPU"] -. blocks .-> E
+    d4["Secure boot +<br/>glitch hardening"] -. blocks .-> E
+    d5["Unique device identity,<br/>server-side checks"] -. limits .-> F
+
+    classDef def fill:#e6f4ea,stroke:#2e7d32;
+    classDef bad fill:#fdecea,stroke:#c62828;
+    class d1,d2,d3,d4,d5,OK def;
+    class BAD bad;
+```
+
+### Figure 0.2: Threat-modelling algorithm (STRIDE-lite)
+
+```mermaid
+flowchart TD
+    S([Start]) --> A1[Draw the system:<br/>MCU, flash, radios, ports, cloud]
+    A1 --> A2[Mark trust boundaries]
+    A2 --> A3[List assets:<br/>firmware, keys, user data, actuation]
+    A3 --> A4[List attacker tiers:<br/>remote, LAN/radio, physical 5 min, lab]
+    A4 --> L{{For each asset × attacker}}
+    L --> P[Find the cheapest attack path]
+    P --> C{Cost to attacker<br/>≥ value of asset?}
+    C -- No --> M[Add a mitigation<br/>to that path] --> P
+    C -- Yes --> N{More pairs?}
+    N -- Yes --> L
+    N -- No --> B{BORE test:<br/>does one unit unlock others?}
+    B -- Yes --> M2[Move to per-device secrets] --> B
+    B -- No --> E([Document residual risk])
+```
+
+### Algorithm 0.1: The BORE test
+
+```text
+BORE_TEST(device_image, secrets_inventory):
+    for each secret s in secrets_inventory:
+        if s is identical across ≥ 2 devices:          # same password, key, cert
+            if s grants access/authority (auth, decrypt, sign, unlock):
+                report "FLEET-WIDE: compromise of one unit leaks " + s
+    for each listening service / debug interface i:
+        if i authenticates with a shared secret:
+            report "FLEET-WIDE: " + i
+    return findings          # empty => compromise is contained to one unit
+```
+
 ## Real-world examples
 
 **microcorruption (Embedsys #15)** — A browser-based CTF where you defeat an MSP430

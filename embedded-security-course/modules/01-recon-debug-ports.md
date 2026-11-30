@@ -30,6 +30,132 @@ A live UART frequently drops you straight into a root shell or a bootloader prom
 - **SWD:** SWCLK, SWDIO — ARM Cortex-M's 2-wire variant.
 - Unknown pinout? Tools like **JTAGulator** or open-source *JTAGenum* (Arduino/Pico) brute-force pin assignments by looking for a valid IDCODE.
 
+## Diagrams & algorithms
+
+### Figure 1.1: Recon workflow
+
+```mermaid
+flowchart LR
+    L[Read the label:<br/>FCC ID] --> F[fccid.io<br/>internal photos]
+    F --> O[Open the case,<br/>photograph PCB]
+    O --> I[Identify chips:<br/>SoC, flash, RAM, radio]
+    I --> DS[Read datasheets:<br/>debug pin locations]
+    DS --> H[Locate headers / test pads]
+    H --> U{4 pins in a row?}
+    U -- yes --> UART[Probe as UART]
+    U -- "2x5, 2x7, 2x10" --> JT[Probe as JTAG/SWD]
+```
+
+### Figure 1.2: Algorithm for identifying UART pins
+
+```mermaid
+flowchart TD
+    S([Unknown header, power OFF]) --> G[Continuity test each pin<br/>against a ground plane]
+    G --> G1[Beeping pin = GND]
+    G1 --> P[Power ON, measure each<br/>remaining pin vs GND]
+    P --> Q{Voltage behaviour<br/>during first 10 s of boot}
+    Q -- "steady 3.3 V,<br/>never moves" --> V{Pulled-up pin or supply?}
+    V -- "stays high when<br/>loaded by 1 kΩ to GND" --> VCC[VCC: do not connect]
+    V -- "drops when loaded" --> RX[RX: device input]
+    Q -- "fluctuates, then<br/>idles high" --> TX[TX: device output]
+    TX --> B[Logic analyzer on TX:<br/>measure narrowest pulse t]
+    B --> BR["baud ≈ 1 / t<br/>snap to nearest standard rate"]
+    BR --> C[Connect GND-GND, RX-TX, TX-RX<br/>open terminal at that baud]
+```
+
+### Figure 1.3: What a UART byte looks like on the wire (8N1, sending `'A'` = 0x41)
+
+```text
+ idle  start  b0  b1  b2  b3  b4  b5  b6  b7  stop  idle
+ ─────┐     ┌───┐                       ┌───┐   ┌──────────
+      │     │   │                       │   │   │
+      └─────┘   └───────────────────────┘   └───┘
+         0    1   0   0   0   0   0   1   0    1
+            |<->| one bit time = 1/baud  (115200 baud → 8.68 µs)
+ Bits are sent LSB first: 0x41 = 0100 0001 → 1,0,0,0,0,0,1,0
+```
+
+### Algorithm 1.1: Baud-rate detection from a capture
+
+```text
+DETECT_BAUD(edges[]):                       # timestamps of every transition on TX
+    widths = [edges[i+1] - edges[i] for i in 0..len-2]
+    t_bit  = min(widths)                    # shortest pulse = one bit (over many bytes)
+    raw    = 1 / t_bit
+    STANDARD = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600]
+    return argmin_{b in STANDARD} |b - raw|
+```
+
+### Algorithm 1.2: JTAG pin brute force (JTAGulator / JTAGenum IDCODE scan)
+
+```text
+JTAG_SCAN(pins[]):                          # n candidate pins, all at target voltage
+    for each ordered triple (TCK, TMS, TDO) of distinct pins:
+        drive TMS=1 for 5 TCK cycles        # TAP → Test-Logic-Reset
+        # after reset, IDCODE (or BYPASS) is selected in DR
+        move TAP to Shift-DR (TMS: 0,1,0,0)
+        id = clock out 32 bits on TDO
+        if id[0] == 1 and id != 0xFFFFFFFF and id != 0x00000000:
+            report (TCK, TMS, TDO, id)      # bit 0 of a valid IDCODE is always 1
+            # then find TDI: for each remaining pin, shift a pattern in BYPASS
+            # mode and look for it on TDO one cycle later
+    # cost: n·(n-1)·(n-2) attempts → 8 pins = 336, 24 pins ≈ 12k, done in seconds
+```
+
+### Figure 1.4: JTAG TAP state machine (the part you need)
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> TLR: TMS=1 ×5
+    TLR: Test-Logic-Reset
+    RTI: Run-Test/Idle
+    TLR --> RTI: TMS=0
+    RTI --> SelDR: TMS=1
+    SelDR: Select-DR
+    SelDR --> SelIR: TMS=1
+    SelIR: Select-IR
+    SelDR --> CapDR: TMS=0
+    CapDR: Capture-DR
+    CapDR --> ShDR: TMS=0
+    ShDR: Shift-DR (data out on TDO)
+    ShDR --> ShDR: TMS=0
+    ShDR --> Ex1DR: TMS=1
+    Ex1DR: Exit1-DR
+    Ex1DR --> UpdDR: TMS=1
+    UpdDR: Update-DR
+    UpdDR --> RTI: TMS=0
+    SelIR --> CapIR: TMS=0
+    CapIR: Capture-IR
+    CapIR --> ShIR: TMS=0
+    ShIR: Shift-IR (load instruction)
+    ShIR --> ShIR: TMS=0
+    ShIR --> UpdIR: TMS=1,1
+    UpdIR: Update-IR
+    UpdIR --> RTI: TMS=0
+```
+
+### Figure 1.5: Mirai infection loop
+
+```mermaid
+sequenceDiagram
+    participant B as Infected bot
+    participant V as Victim camera/DVR
+    participant R as Report server
+    participant L as Loader
+    loop forever
+        B->>V: SYN scan random IPv4 on TCP 23/2323
+        V-->>B: Telnet login prompt
+        B->>V: try ~60 default user/pass pairs
+        V-->>B: shell
+        B->>R: report IP + working credentials
+    end
+    R->>L: queue victim
+    L->>V: login, detect arch, download bot binary
+    V->>V: run bot, kill competing malware, close Telnet
+    Note over V: Victim is now a scanner and DDoS node
+```
+
 ## Real-world case studies
 
 ### 1. Router UART → root shell (*Practical RE Part 1: Hunting for Debug Ports*, Embedsys #48)

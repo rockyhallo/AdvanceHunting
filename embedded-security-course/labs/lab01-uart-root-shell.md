@@ -7,6 +7,37 @@
 ## Goal
 Find the UART on a real board, determine its pinout and baud rate, and get a console.
 
+## Diagrams
+
+### Wiring (cross TX/RX, never connect VCC)
+
+```text
+   USB-UART adapter (3.3 V)              Target board header
+  ┌──────────────────────┐              ┌──────────────────┐
+  │                  GND ├──────────────┤ GND              │
+  │                  RXD ├──────────────┤ TX  (device out) │
+  │                  TXD ├──────────────┤ RX  (device in)  │
+  │                  VCC │   ✗ open     │ VCC 3.3 V        │
+  └──────────────────────┘              └──────────────────┘
+  Check the target's voltage first: a 5 V adapter can damage a 3.3 V or 1.8 V SoC.
+```
+
+### Decision path once you're connected
+
+```mermaid
+flowchart TD
+    C([Console connected]) --> L{Readable boot log?}
+    L -- "garbage chars" --> BR[Wrong baud rate: re-measure] --> C
+    L -- "nothing" --> SW[TX/RX swapped, or wrong pin] --> C
+    L -- yes --> S{Shell after boot?}
+    S -- "root prompt" --> ROOT([Root: document & stop])
+    S -- "login prompt" --> CR[Try documented default creds] --> ROOT
+    S -- "no input accepted" --> UB{Bootloader<br/>interrupt key?}
+    CR -- fail --> UB
+    UB -- yes --> ENV["printenv → append init=/bin/sh<br/>to bootargs → boot"] --> ROOT
+    UB -- no --> NEXT([Move to JTAG / flash dump: Lab 2])
+```
+
 ## Steps
 1. **Recon.** Find the FCC ID on the label and look up the internal photos on fccid.io. Open the case, photograph the PCB, identify SoC, flash and RAM from their markings. Write down the part numbers.
 2. **Find candidates.** Look for 4-pin headers or 4 pads in a row near the SoC.

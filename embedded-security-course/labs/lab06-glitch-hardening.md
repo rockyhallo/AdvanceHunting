@@ -22,6 +22,27 @@ naive    :  44 single-fault attempts -> 3 bypasses, 0 detected
 hardened :  92 single-fault attempts -> 0 bypasses, 2 detected
 ```
 
+### How the simulator works
+
+```mermaid
+flowchart TD
+    S([campaign]) --> C0["Dry run with wrong PIN:<br/>count fault points N"]
+    C0 --> L1{{"for t in 0..N+7"}}
+    L1 --> L2{{"for model in<br/>reg=0, reg=1, reg=0xFFFFFFFF, branch flip"}}
+    L2 --> RUN["Run check with wrong PIN,<br/>inject fault at point t"]
+    RUN --> O{Outcome}
+    O -- "unlocked, not detected" --> BY[count BYPASS]
+    O -- "fault_detected()" --> DE[count DETECTED]
+    O -- "denied" --> OK[count OK]
+    BY --> L2
+    DE --> L2
+    OK --> L2
+```
+
+`FI_VAL(x)` and `FI_BR(c)` are the "fault points". Each one increments a global counter, and
+only the point whose index equals `fi_target` gets corrupted. That is how one glitch at one
+moment is modelled.
+
 ### Tasks
 1. Explain each naive bypass in one sentence (which instruction did the "glitch" hit?).
 2. Remove one countermeasure at a time from `hardened_unlock_if_ok` (the redundant check, the `steps` counter, the non-boolean constants, the final re-check) and re-run. Which removal brings bypasses back?

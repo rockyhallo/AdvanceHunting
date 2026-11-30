@@ -24,6 +24,94 @@ execution** on an MCU — and on a fleet of millions of identical devices.
 - Fixed addresses → no ASLR; exploits are deterministic across the fleet.
 - `-fstack-protector` often not enabled; `newlib` `memcpy` has no bounds.
 
+## Diagrams & algorithms
+
+### Figure 4.1: Stack buffer overflow on a Cortex-M task stack (no MPU, no canary)
+
+```text
+   higher addresses
+ ┌──────────────────────┐
+ │ caller's frame       │
+ ├──────────────────────┤
+ │ saved LR (return)    │ ◄── overwritten with attacker address (| 1 for Thumb)
+ │ saved R4–R7          │ ◄── overwritten
+ ├──────────────────────┤
+ │ char name[32]        │ ◄── memcpy(name, val, len) with len = 255
+ │                      │     writes upward past the end ▲
+ └──────────────────────┘
+   lower addresses (SP)
+
+ On function return: POP {R4-R7, PC} → PC = attacker value → code execution.
+ Same address on every unit (no ASLR) → one exploit works on the whole fleet.
+```
+
+### Figure 4.2: Safe TLV parsing algorithm
+
+```mermaid
+flowchart TD
+    S([packet, pkt_len]) --> A{pkt_len ≥ 2?}
+    A -- no --> X([drop])
+    A -- yes --> B[type = pkt 0, len = pkt 1]
+    B --> C{len ≤ pkt_len − 2?}
+    C -- no --> X
+    C -- yes --> D{type}
+    D -- "0x01 set name" --> E{len < MAX_NAME?}
+    E -- no --> X
+    E -- yes --> F[memcpy name, len<br/>name len = 0] --> OK([done])
+    D -- "0x02 set level" --> G{len == 1?}
+    G -- no --> X
+    G -- yes --> H[level = val 0] --> OK
+    D -- unknown --> X
+```
+
+Rule of thumb: **validate the outer length against the buffer you received, then each inner
+length against the outer length, then against the destination.** Every check that is missing is
+one of the bugs in the exercise below.
+
+### Figure 4.3: Coverage-guided fuzzing loop (libFuzzer / AFL++)
+
+```mermaid
+flowchart LR
+    C[(Corpus)] --> P[Pick input]
+    P --> M["Mutate:<br/>bit flips, byte insert,<br/>splice, magic values"]
+    M --> R[Run target<br/>with ASan + UBSan]
+    R --> Q{Crash?}
+    Q -- yes --> SV[Save crash-* file<br/>minimize, triage]
+    Q -- no --> N{New code<br/>coverage?}
+    N -- yes --> C
+    N -- no --> P
+```
+
+### Figure 4.4: Why `now > deadline` breaks (32-bit tick counter)
+
+```text
+ counter value
+ 0xFFFFFFFF ┤            ╱│              deadline = now + 100 computed here ↓ wraps to a small value
+            │          ╱  │
+            │        ╱    │
+            │      ╱      │  ╱
+         0  ┼────╱────────┼╱──────────── time
+                         wrap (49.7 days at 1 kHz; 497 days at 100 Hz)
+
+ now = 0xFFFFFFF0, deadline = now + 0x100 = 0x000000F0 (wrapped)
+   now > deadline   → TRUE immediately   ✗ (timeout fires 256 ticks early)
+   (int32_t)(now - deadline) >= 0  → (int32_t)0xFFFFFF00 = -256 → FALSE  ✓
+```
+
+### Algorithm 4.1: Triage a parser finding
+
+```text
+TRIAGE(crash):
+    kind  = asan_report.kind            # heap/stack overflow, UAF, OOB read
+    write = asan_report.is_write
+    ctrl  = are overflowing bytes attacker-controlled?
+    reach = pre-auth? over radio/network? (CVSS AV:N / AV:A)
+    if write and ctrl and reach:  severity = CRITICAL (likely RCE on MCU)
+    elif write:                   severity = HIGH
+    elif kind == OOB read:        severity = MEDIUM (info leak / crash = DoS)
+    add regression test with the minimized crash input
+```
+
 ## Real-world case studies
 
 ### 1. TLStorm 2.0 — NanoSSL misuse in network switches (Armis, 2022; Embedsys #99)

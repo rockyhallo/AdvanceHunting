@@ -28,6 +28,142 @@ Attack loop: sweep **delay** (from a trigger, e.g. reset release or a UART byte)
 - **Simple power analysis (SPA):** see operations in one trace (e.g. square vs multiply in RSA).
 - **Differential/Correlation power analysis (DPA/CPA):** statistically correlate many traces with a model (e.g. Hamming weight of the AES S-box output) to recover the key byte by byte.
 
+## Diagrams & algorithms
+
+### Figure 6.1: Voltage glitch setup
+
+```text
+          Glitch controller (ChipWhisperer / Pi Pico / FPGA)
+            │ trigger in                │ glitch out
+            │ (GPIO, UART byte,         │ (pulse: delay d after trigger, width w)
+            │  reset release)           ▼
+            │                    ┌─────────────┐
+            │                    │   N-MOSFET  │ gate
+            │                    └──┬───────┬──┘
+            │               drain ──┘       └── source
+            │                 │                 │
+   ┌────────┴────────┐        │                GND
+   │     TARGET      │ VCORE ─┘   (decoupling caps removed so the dip is sharp)
+   │  MCU / SoC      │
+   └─────────────────┘
+
+ VCORE ─────────┐  ┌──────────────   for w ≈ 10–500 ns, the supply sags; the CPU
+                └──┘                 mis-executes one instruction (skip / corrupted register)
+              |←d→|←w→|
+```
+
+### Algorithm 6.1: Glitch parameter search
+
+```text
+GLITCH_CAMPAIGN(target, d_range, w_range, tries_per_point):
+    results = {}
+    for d in d_range:                       # delay after trigger, e.g. 0 – 20 µs in 10 ns steps
+        for w in w_range:                   # glitch width, e.g. 20 – 300 ns
+            for k in 1..tries_per_point:
+                target.reset(); arm(d, w); target.send_wrong_pin()
+                r = target.observe(timeout)
+                outcome = classify(r)       # NORMAL | RESET (too strong) | MUTE | SUCCESS
+                results[d, w][outcome] += 1
+                if outcome == SUCCESS: log(d, w)
+    # Typical heat map: RESET region at large w, NORMAL at small w,
+    # SUCCESS points on the boundary between them → narrow the search there.
+    return results
+```
+
+```mermaid
+flowchart TD
+    S([Start: coarse grid]) --> G[Sweep delay × width]
+    G --> C{Classify each attempt}
+    C -->|always resets| W1[Width too large → reduce]
+    C -->|always normal| W2[Width too small → increase]
+    C -->|mixed| B[Boundary region found]
+    W1 --> G
+    W2 --> G
+    B --> F[Fine sweep around boundary,<br/>many tries per point]
+    F --> SU{Success seen?}
+    SU -- no --> T[Move trigger closer to<br/>target instruction] --> G
+    SU -- yes --> R([Repeat to measure success rate])
+```
+
+### Figure 6.2: Starlink modchip, glitch during the ROM signature check
+
+```mermaid
+sequenceDiagram
+    participant MC as Modchip (RP2040 + MOSFETs)
+    participant PSU as SoC core supply
+    participant ROM as SoC boot ROM
+    participant FL as eMMC (attacker-modified bootloader)
+    Note over MC,PSU: Modchip is soldered onto the core supply rail<br/>and watches the boot to get a trigger
+    MC->>ROM: reset / power-on, start timer
+    ROM->>FL: load first-stage bootloader
+    ROM->>ROM: verify signature ...
+    MC->>PSU: precisely timed voltage dip (glitch)
+    ROM->>ROM: signature check result corrupted → "valid"
+    ROM->>FL: execute modified bootloader
+    Note over ROM,FL: Root on the terminal. ROM can't be patched on shipped units
+```
+
+### Algorithm 6.2: Timing attack against an early-exit compare
+
+```text
+TIMING_ATTACK(oracle, n_bytes):
+    known = []
+    for pos in 0..n_bytes-1:
+        best, best_t = None, 0
+        for guess in 0..255:
+            candidate = known + [guess] + [0] * (n_bytes - pos - 1)
+            t = median(time(oracle(candidate)) for _ in 1..N)    # repeat to beat noise
+            if t > best_t: best, best_t = guess, t              # correct byte → one more loop iteration
+        known.append(best)
+    return known
+# Cost: 256 · n · N queries instead of 256^n → a 16-byte MAC falls in 4096·N tries
+```
+
+### Algorithm 6.3: Correlation Power Analysis (CPA) on AES first round
+
+```text
+CPA(traces T[N][S], plaintexts P[N]):      # N traces, S samples each
+    for byte b in 0..15:
+        for key_guess k in 0..255:
+            for i in 0..N-1:
+                H[i] = HammingWeight( SBOX[ P[i][b] XOR k ] )     # leakage model
+            for s in 0..S-1:
+                rho[k][s] = |pearson( H[0..N-1], T[0..N-1][s] )|
+        key[b] = argmax_k ( max_s rho[k][s] )
+    return key
+# Unprotected software AES on an 8/32-bit MCU: often < 100–1000 traces.
+# Countermeasures: masking (randomize intermediate values), shuffling, hardware AES with noise.
+```
+
+```text
+ correlation |ρ| vs. sample (for one key byte)
+  0.8 ┤                 ▲  ← correct key guess: sharp peak at the S-box output time
+  0.4 ┤                 █
+  0.1 ┤▁▂▁▂▁▁▂▁▁▂▁▂▁▁▂▁█▁▂▁▁▂▁▁▂▁  ← 255 wrong guesses stay near noise floor
+      └──────────────────────────── sample
+```
+
+### Figure 6.3: Glitch-hardened decision flow
+
+```mermaid
+flowchart TD
+    S([verify PIN]) --> RD1[random delay]
+    RD1 --> C1["r = ct_equal ? AUTH_OK : AUTH_FAIL<br/>(32-bit constants, high Hamming distance)"]
+    C1 --> ST1[steps++]
+    ST1 --> RD2[random delay]
+    RD2 --> C2{"ct_equal again<br/>(redundant)"}
+    C2 -- differs --> FAILV[r = AUTH_FAIL]
+    C2 -- equal --> ST2
+    FAILV --> ST2[steps++]
+    ST2 --> D{r == AUTH_OK?}
+    D -- yes --> RE{"re-check r == AUTH_OK<br/>AND steps == 2<br/>AND ct_equal"}
+    RE -- pass --> U([unlock])
+    RE -- fail --> FD([fault detected:<br/>wipe keys, count, reset])
+    D -- no --> V{r == AUTH_FAIL?}
+    V -- yes --> DENY([deny, count attempt])
+    V -- "neither value" --> FD
+```
+
 ## Real-world case studies
 
 ### 1. Starlink User Terminal modchip (Lennert Wouters, KU Leuven COSIC, Black Hat 2022; Embedsys #128)

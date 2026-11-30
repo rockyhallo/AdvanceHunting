@@ -17,6 +17,95 @@ to make extraction hard **and** to make sure that extraction alone isn't game ov
 | Chip-off | Hours | Desolder BGA/TSOP, read in a socket programmer |
 | Bypassing read-out protection | Days–weeks | Glitching, debug-logic bugs (see below) |
 
+## Diagrams & algorithms
+
+### Figure 2.1: Choosing an extraction method (cheapest first)
+
+```mermaid
+flowchart TD
+    S([Need the firmware]) --> W{Image on vendor site<br/>or in OTA traffic?}
+    W -- yes --> DL[Download / sniff it] --> U
+    W -- no --> SH{Shell on device?}
+    SH -- yes --> MTD["cat /dev/mtdX, copy out"] --> U
+    SH -- no --> BL{Bootloader prompt?}
+    BL -- yes --> BLR["U-Boot: sf read / nand dump / md"] --> U
+    BL -- no --> DBG{JTAG/SWD live?}
+    DBG -- yes --> OCD[OpenOCD dump_image] --> U
+    DBG -- no --> EXT{External flash chip?}
+    EXT -- "yes, SPI NOR" --> CLIP[In-circuit read:<br/>CH341A + SOIC clip] --> ENC
+    EXT -- "BGA / eMMC / NAND" --> CO[Chip-off + socket reader] --> ENC
+    EXT -- "no, internal flash only" --> RDP[Bypass read-out protection:<br/>debug logic bug or glitch]
+    RDP --> U
+    ENC{Entropy ≈ 1.0?<br/>encrypted}
+    ENC -- no --> U([Unpack with binwalk])
+    ENC -- yes --> KEY[Need the key:<br/>look in SoC / bootloader / RAM] --> U
+```
+
+### Figure 2.2: The nRF51 read-back protection bypass
+
+The protection blocked *memory reads* from the debugger, but not *register access and single-stepping*.
+The attacker makes the protected CPU do the reading.
+
+```mermaid
+sequenceDiagram
+    participant A as Attacker (SWD)
+    participant C as Cortex-M0 core
+    participant F as Protected flash
+    A->>C: halt
+    Note over A: Found once: a gadget in flash,<br/>e.g. "ldr r3, [r3, #0]" at address G
+    loop for addr in 0 .. flash_size step 4
+        A->>C: write R3 = addr
+        A->>C: write PC = G
+        A->>C: single-step 1 instruction
+        C->>F: ldr r3, [addr]  (CPU fetch is allowed)
+        F-->>C: word
+        A->>C: read R3
+        C-->>A: word at addr
+    end
+    Note over A: Full firmware image reconstructed
+```
+
+```text
+ALGORITHM NRF51_DUMP(swd, flash_size):
+    swd.halt()
+    # 1. find a load gadget: single-step from the reset vector and watch for an
+    #    instruction whose result register depends on a register we control
+    for (G, Rd, Rn) in candidate_load_instructions(swd):
+        swd.write_reg(Rn, KNOWN_ADDR); swd.write_reg(PC, G); swd.step()
+        if swd.read_reg(Rd) == known_value_at(KNOWN_ADDR): break
+    # 2. use it as an arbitrary-read primitive
+    image = []
+    for addr in range(0, flash_size, 4):
+        swd.write_reg(Rn, addr); swd.write_reg(PC, G); swd.step()
+        image.append(swd.read_reg(Rd))
+    return image
+```
+
+### Figure 2.3: Reading binwalk's entropy plot
+
+```text
+ entropy
+ 1.0 ┤        ┌─────────────────┐                 ┌────────── ← compressed (LZMA kernel, squashfs)
+     │        │                 │                 │              or ENCRYPTED if flat across the WHOLE image
+ 0.5 ┤   ┌────┘                 └───┐  ┌──────┐   │
+     │   │  ← code (ARM/MIPS ~0.6-0.8)  │      │ ← strings / config
+ 0.0 ┼───┘                            └──┘      └───┘ ← 0xFF padding (erased flash)
+     └──────────────────────────────────────────────────── offset
+       bootloader    kernel (lzma)      env/cfg     rootfs (squashfs)
+```
+
+### Algorithm 2.1: Reliable in-circuit dump
+
+```text
+RELIABLE_DUMP(programmer):
+    repeat:
+        d1 = programmer.read();  d2 = programmer.read()
+        if sha256(d1) == sha256(d2) and not all_bytes(d1, 0xFF) and not all_bytes(d1, 0x00):
+            return d1
+        # mismatch → bus contention: SoC is powered through the clip
+        hold SoC in reset  OR  lift flash VCC pin  OR  desolder chip
+```
+
 ## Real-world case studies
 
 ### 1. nRF51 read-back protection bypass (*Firmware dumping technique for an ARM Cortex-M0 SoC*, Embedsys #26)

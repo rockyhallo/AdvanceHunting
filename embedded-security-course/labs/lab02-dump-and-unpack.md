@@ -2,6 +2,32 @@
 
 **Module:** 2 · **Time:** 2–4 h · **Hardware:** CH341A + SOIC-8 clip *or* ST-Link · **Software:** flashrom, binwalk, EMBA
 
+## Diagrams
+
+### SOIC-8 SPI NOR pinout (top view) and clip wiring
+
+```text
+                 ┌───∪───┐
+   CS#  (→ CS)  1│●      │8  VCC  (→ 3.3 V)
+   DO   (→ MISO)2│       │7  HOLD#/RESET#  (tie high)
+   WP#  (high)  3│       │6  CLK  (→ SCK)
+   GND  (→ GND) 4│       │5  DI   (→ MOSI)
+                 └───────┘
+   ● = pin 1 dot. Clip's red wire goes to pin 1.
+```
+
+### Typical embedded-Linux flash layout you should recover
+
+```text
+ 0x000000 ┌──────────────┐ bootloader (U-Boot)        ← binwalk: "uImage header" nearby
+ 0x040000 ├──────────────┤ U-Boot env (CRC + text)    ← strings: bootcmd=, bootargs=
+ 0x050000 ├──────────────┤ kernel (uImage, LZMA)
+ 0x200000 ├──────────────┤ rootfs (squashfs, xz)      ← binwalk -Me extracts this
+ 0xE00000 ├──────────────┤ config / jffs2 (writable)  ← device-unique secrets often here
+ 0xFF0000 ├──────────────┤ ART / calibration (Wi-Fi)  ← MAC addresses, radio cal
+ 0x1000000└──────────────┘ (16 MiB)
+```
+
 ## Part A: SPI NOR dump (router/camera from Lab 1)
 1. Locate the 8-pin SPI flash (e.g. `W25Q128`, `MX25L…`). Note pin 1 (dot).
 2. With the device **unpowered**, attach the clip (pin 1 to the red wire).

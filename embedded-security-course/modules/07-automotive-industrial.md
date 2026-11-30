@@ -18,6 +18,109 @@ adversaries), and they stay in service for 10–30 years.
 - PLCs run ladder logic; protocols like Modbus/TCP, S7comm, DNP3 historically had no auth.
 - Standards: **IEC 62443** (component & system security levels).
 
+## Diagrams & algorithms
+
+### Figure 7.1: Classic CAN 2.0A data frame
+
+```text
+ ┌───┬─────────────┬───┬───┬───┬──────┬──────────────────┬─────────┬───┬───┬───┬─────────┐
+ │SOF│ Identifier  │RTR│IDE│r0 │ DLC  │   Data 0–8 bytes │  CRC-15 │CRC│ACK│ACK│   EOF   │
+ │ 1 │   11 bits   │ 1 │ 1 │ 1 │4 bits│     0–64 bits    │ 15 bits │del│ 1 │del│ 7 bits  │
+ └───┴─────────────┴───┴───┴───┴──────┴──────────────────┴─────────┴───┴───┴───┴─────────┘
+       ▲ lower ID = higher priority (arbitration)
+       ✗ no source address   ✗ no authentication   ✗ no encryption
+       → any node that can transmit can impersonate any other node
+```
+
+### Figure 7.2: Segmented vehicle architecture with a security gateway
+
+```mermaid
+flowchart LR
+    subgraph EXT["External interfaces (untrusted)"]
+        CELL[Cellular / telematics]
+        WIFI[Wi-Fi / Bluetooth]
+        OBD[OBD-II port]
+    end
+    subgraph INFO["Infotainment domain"]
+        IVI[Head unit / IVI]
+    end
+    subgraph GW["Central gateway"]
+        G[Firewall rules:<br/>allow-list of IDs per direction,<br/>rate limits, UDS session control,<br/>IDS logging]
+    end
+    subgraph SAFE["Powertrain & chassis (safety-critical)"]
+        ECU1[Engine ECU]
+        ECU2[Brake ECU]
+        ECU3[Steering ECU]
+    end
+    CELL --> IVI
+    WIFI --> IVI
+    IVI --> G
+    OBD --> G
+    G -- "SecOC-authenticated frames only" --> ECU1
+    G --> ECU2
+    G --> ECU3
+```
+
+### Figure 7.3: Jeep Cherokee (2015) attack chain
+
+```mermaid
+flowchart LR
+    A[Attacker on<br/>Sprint cellular network] -->|"D-Bus service<br/>open on port 6667"| B[Uconnect head unit<br/>OMAP chip: code execution]
+    B -->|"reflash V850 CAN controller<br/>(no signature check)"| C[V850 now sends<br/>arbitrary CAN frames]
+    C -->|"CAN-C bus,<br/>no authentication"| D[ECUs accept spoofed<br/>diagnostic & control messages]
+    D --> E([Steering at low speed, brakes,<br/>transmission, wipers, radio])
+    style B fill:#fff3e0
+    style C fill:#fdecea,stroke:#c62828
+```
+
+### Figure 7.4: UDS SecurityAccess (service 0x27), weak vs. strong
+
+```mermaid
+sequenceDiagram
+    participant T as Tester (OBD tool)
+    participant E as ECU
+    T->>E: 10 03 (DiagnosticSessionControl: extended)
+    T->>E: 27 01 (requestSeed)
+    E-->>T: 67 01 + seed (e.g. 4 bytes)
+    Note over T: key = f(seed)
+    T->>E: 27 02 + key (sendKey)
+    alt key correct
+        E-->>T: 67 02 (unlocked → read/write memory, reflash)
+    else wrong
+        E-->>T: 7F 27 35 (invalidKey), delay after N tries
+    end
+    Note over T,E: WEAK: f = fixed XOR/shift in every car → reversed once from firmware<br/>STRONG: key = CMAC(per-ECU key, seed) or signed challenge from backend
+```
+
+### Algorithm 7.1: Finding which CAN ID controls a function (bit-diffing)
+
+```text
+FIND_CONTROL_ID(bus, action):
+    baseline = capture(bus, 10 s)                  # no interaction
+    active   = capture(bus, 10 s, while doing action e.g. pressing "unlock")
+    for id in ids(active):
+        changed = bytes that vary in active[id] but are constant in baseline[id]
+        if changed: candidates.add(id, changed)
+    for (id, byte) in candidates:                  # confirm by replay on a bench
+        replay(active frames for id) → observe action?
+    return confirmed (id, byte, value)
+```
+
+### Algorithm 7.2: AUTOSAR SecOC message authentication
+
+```text
+SENDER(id, payload):
+    fv  = ++freshness_counter[id]                    # monotonic, synchronised
+    mac = truncate( CMAC_AES128(K_id, id ‖ payload ‖ fv), 24–64 bits )
+    send(id, payload ‖ trunc(fv) ‖ mac)
+
+RECEIVER(id, payload, fv_trunc, mac):
+    fv = reconstruct(fv_trunc, last_accepted_fv[id])
+    if fv <= last_accepted_fv[id]: drop               # replay
+    if mac != truncate(CMAC_AES128(K_id, id ‖ payload ‖ fv)): drop   # spoof
+    last_accepted_fv[id] = fv; accept
+```
+
 ## Real-world case studies
 
 ### 1. Jeep Cherokee remote hack (Miller & Valasek, 2015)

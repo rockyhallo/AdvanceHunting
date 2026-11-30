@@ -31,6 +31,110 @@ Each stage must **verify before executing** the next, and the root of trust must
 - **Minimize the pre-verification attack surface:** every parser (USB, filesystem, network, image header) that runs *before* the signature check is part of your root of trust.
 - **Fail closed** and make the check glitch-resistant (Module 6).
 
+## Diagrams & algorithms
+
+### Figure 5.1: Chain of trust with keys and measurements
+
+```mermaid
+flowchart TD
+    subgraph SILICON["Immutable, in silicon"]
+        ROM[Boot ROM]
+        OTP[("OTP / eFuses:<br/>hash of root public key,<br/>anti-rollback counter,<br/>debug-lock fuse")]
+    end
+    ROM -- reads --> OTP
+    ROM -- "verify sig(BL2) with root key" --> BL2[BL2 / SPL / MCUboot]
+    BL2 -- "verify sig(BL31, OP-TEE, U-Boot)" --> UB[U-Boot / TF-A / OP-TEE]
+    UB -- "verify FIT sig(kernel, dtb, initramfs)" --> K[Linux kernel]
+    K -- "dm-verity root hash in signed cmdline" --> FS[Root filesystem<br/>read-only, hash-tree checked]
+    FS -- "signed update bundles" --> APP[Applications / OTA]
+    X1(("✗ any failure")) --> HALT[Halt / recovery /<br/>boot other A-B slot]
+    ROM -.-> X1
+    BL2 -.-> X1
+    UB -.-> X1
+    classDef imm fill:#e3f2fd,stroke:#1565c0;
+    class ROM,OTP imm;
+```
+
+### Figure 5.2: Signing (factory) vs. verifying (device)
+
+```mermaid
+sequenceDiagram
+    participant DEV as Developer CI
+    participant HSM as HSM (private key never leaves)
+    participant FAC as Factory
+    participant D as Device boot ROM
+    Note over FAC,D: Once, at manufacturing
+    FAC->>D: burn SHA-256(root public key) into OTP, lock debug
+    Note over DEV,HSM: Every release
+    DEV->>DEV: build image, h = SHA-256(header ‖ image)
+    DEV->>HSM: sign(h)
+    HSM-->>DEV: signature σ
+    DEV->>D: image ‖ header{version, security_counter} ‖ pubkey ‖ σ
+    Note over D: Every boot
+    D->>D: SHA-256(pubkey) == OTP hash?
+    D->>D: ECDSA_verify(pubkey, SHA-256(header ‖ image), σ)?
+    D->>D: header.security_counter ≥ OTP counter?
+    D->>D: all yes → jump, else fail closed
+```
+
+### Algorithm 5.1: MCUboot boot decision (A/B swap with revert)
+
+```mermaid
+flowchart TD
+    S([Reset]) --> T{Swap pending?<br/>new image in slot 1}
+    T -- no --> V0
+    T -- yes --> V1{Validate slot 1:<br/>magic, hash, signature,<br/>security counter}
+    V1 -- invalid --> E1[Erase slot 1] --> V0
+    V1 -- valid --> SW[Swap slot 0 ↔ slot 1<br/>sector by sector, power-fail safe]
+    SW --> TEST[Mark as TEST image] --> V0
+    V0{Validate slot 0}
+    V0 -- valid --> J[Jump to slot 0 application]
+    V0 -- invalid --> HALT([Halt / serial recovery])
+    J --> C{Application calls<br/>boot_write_img_confirmed?}
+    C -- yes --> P([Image permanent])
+    C -- "no, reboot / watchdog" --> R[Next boot: revert swap<br/>to previous good image]
+    R --> V0
+```
+
+### Algorithm 5.2: Pre-verification attack-surface audit
+
+```text
+AUDIT_BOOT_STAGE(stage):
+    reachable = all code executed between reset and "signature verified"
+    for each component in reachable:
+        if component parses external input (USB descriptors, FAT/ext4, network packets,
+                                             image headers, env variables, device tree):
+            flag(component)        # e.g. Nest Hub: USB enumeration ran before verification
+                                   #      checkm8 / Fusée Gelée: USB DFU / RCM in boot ROM
+                                   #      U-Boot CVE-2022-30790: IP defragmentation
+    recommend: remove, defer until after verification, or fuzz + harden
+```
+
+### Figure 5.3: Nest Hub attack chain
+
+```mermaid
+flowchart LR
+    A[Malicious USB device<br/>plugged at power-on] --> B[Bootloader enumerates USB<br/>BEFORE verifying next stage]
+    B --> C[Crafted descriptor →<br/>buffer overflow in U-Boot USB code]
+    C --> D[Code execution<br/>inside the bootloader]
+    D --> E[Skip signature check,<br/>load unsigned image]
+    E --> F([Ubuntu boots on<br/>a 'secure boot' device])
+    style C fill:#fdecea,stroke:#c62828
+```
+
+### Figure 5.4: Qualcomm KeyMaster key extraction chain
+
+```mermaid
+flowchart LR
+    A[Android app] -->|mediaserver bug| B[mediaserver privileges]
+    B -->|CVE-2016-2431<br/>QSEE kernel bug| C[Code exec in<br/>TrustZone]
+    C --> D[Read KeyMaster-derived<br/>key material]
+    D --> E[Copy encrypted<br/>disk footer off-device]
+    E --> F[Offline brute force<br/>of PIN / password]
+    F --> G([Disk decrypted,<br/>no hardware rate limit])
+    style D fill:#fdecea,stroke:#c62828
+```
+
 ## Real-world case studies
 
 ### 1. Breaking secure boot on Google Nest Hub (2nd Gen) (Frédéric Basse, 2022; Embedsys #125)

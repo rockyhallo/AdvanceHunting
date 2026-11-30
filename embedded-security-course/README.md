@@ -80,10 +80,29 @@ QEMU, Python 3, `arm-none-eabi-gcc`, MCUboot, Depthcharge.
 
 ---
 
+## Diagrams & algorithms index
+
+Each module has a **Diagrams & algorithms** section. GitHub renders the Mermaid diagrams
+inline; bit-level timing, memory maps and wiring are drawn as text diagrams.
+
+| Module | Diagrams | Algorithms |
+|---|---|---|
+| 0 | Kill chain with defenses · Threat-modelling flow | BORE test |
+| 1 | Recon flow · UART pin identification · UART 8N1 waveform · JTAG TAP state machine · Mirai infection loop | Baud detection · JTAG pin brute force |
+| 2 | Extraction decision tree · nRF51 bypass sequence · Entropy plot | nRF51 register-gadget dump · Reliable dump |
+| 3 | Cortex-M memory map & vector table · Analysis workflow · TCP-32764 protocol | Base-address/MCU inference · Source-to-sink hunt |
+| 4 | Stack overflow layout · Safe TLV parsing · Fuzzing loop · Tick-counter wrap | Crash triage |
+| 5 | Chain of trust · Sign vs verify sequence · MCUboot A/B boot · Nest Hub chain · KeyMaster chain | Pre-verification attack-surface audit |
+| 6 | Glitch setup · Glitch search flow · Starlink sequence · CPA correlation plot · Hardened decision flow | Glitch campaign · Timing attack · CPA |
+| 7 | CAN frame · Gateway architecture · Jeep chain · UDS SecurityAccess | CAN bit-diffing · SecOC |
+| 8 | ROM extraction pipeline · ROM bit cells · Rosenbridge sequence | ROM descrambling |
+| 9 | Smart-lock architecture · Attack tree with mitigations · Secure lifecycle | Attack-tree scoring |
+| Labs | UART wiring · SOIC-8 pinout · Flash layouts · Harness & simulator flows | — |
+
 ## How each module is structured
 
 1. **Why it matters** – the attacker's goal at this stage.
-2. **Concepts** – just enough theory.
+2. **Concepts** – just enough theory, then **diagrams & algorithms**.
 3. **Real-world case studies** – incidents and research, with the root cause and the fix.
 4. **Hands-on** – commands, code, and a lab.
 5. **Defender's checklist** – what to change in *your* product.

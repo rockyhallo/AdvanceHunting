@@ -21,6 +21,19 @@ make rand_fixed && ./rand_fixed 1000000
 Expected: the vulnerable build stops within seconds with
 `AddressSanitizer: heap-buffer-overflow ... in memcpy`. The fixed build (`-DFIXED`) runs clean.
 
+## Diagram: what the harness does
+
+```mermaid
+flowchart LR
+    F["Fuzzer<br/>(libFuzzer or random_fuzz.c)"] -->|bytes| H["LLVMFuzzerTestOneInput<br/>copies into exact-size heap buffer"]
+    H --> P["handle_tlv(dev, pkt, len)<br/>same C code as firmware"]
+    P --> A{"ASan / UBSan<br/>violation?"}
+    A -- yes --> R["Report + crash file<br/>file:line, read/write, size"]
+    A -- no --> F
+```
+
+The exact-size copy matters: if the parser reads even one byte past `pkt_len`, ASan sees it.
+
 ## Tasks
 1. Run the vulnerable fuzzer. Read the ASan report: which line, read or write, how many bytes?
 2. Save the crashing input (libFuzzer writes a `crash-*` file) and replay it: `./fuzz_vuln crash-…`.

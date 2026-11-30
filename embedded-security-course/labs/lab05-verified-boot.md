@@ -2,6 +2,23 @@
 
 **Module:** 5 · **Time:** 3–4 h · **Hardware:** a Zephyr-supported board (Nucleo, nRF52 DK, ESP32…) or QEMU
 
+## Diagram: MCUboot flash layout used in this lab
+
+```text
+ 0x08000000 ┌────────────────────────┐
+            │ MCUboot (32–64 KiB)    │ ← must itself be write-protected + RDP on
+ 0x08010000 ├────────────────────────┤
+            │ Slot 0 (primary)       │ header │ app image │ TLVs: SHA-256, pubkey hash, ECDSA sig, sec-counter
+            │ = the running image    │
+ 0x08080000 ├────────────────────────┤
+            │ Slot 1 (secondary)     │ ← OTA writes the new image here
+            ├────────────────────────┤
+            │ Scratch (swap)         │ ← power-fail-safe swap
+            └────────────────────────┘
+```
+
+Boot decision: see **Module 5, Algorithm 5.1**. The attacks in steps 3–5 each break one check in that flowchart.
+
 ## Part A: MCUboot + Zephyr
 ```bash
 pip install west imgtool

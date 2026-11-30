@@ -9,6 +9,20 @@ if it is correct, toggles an LED and prints `ACCESS GRANTED`. Add a hidden
 (`arm-none-eabi-objcopy -O binary app.elf app.bin`), and give **only `app.bin`** to a lab partner.
 Swap binaries.
 
+## Diagram: the lab flow
+
+```mermaid
+flowchart LR
+    A[Partner's app.bin] --> B[Identify MCU<br/>vector table + peripherals]
+    B --> C[Ghidra raw import<br/>base, RAM, SVD]
+    C --> D[Reset_Handler → main]
+    D --> E[UART RX routine<br/>USARTx->DR reads]
+    E --> F[Input buffer → compare]
+    F --> G[Recover both passwords]
+    F --> H[Patch branch<br/>bne ↔ beq]
+    H --> I([Flash & prove bypass])
+```
+
 ## Tasks (on your partner's binary)
 1. **Identify the MCU** from the binary alone: initial SP value, vector table size, and peripheral addresses used (e.g. `0x40013800` = USART1 on STM32F1). Write down your reasoning.
 2. **Load correctly:** Raw Binary, `ARM:LE:32:Cortex`, base `0x08000000`. Add RAM and peripheral memory blocks. Apply the SVD with SVD-Loader.

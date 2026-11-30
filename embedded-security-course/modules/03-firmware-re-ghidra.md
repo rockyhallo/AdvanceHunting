@@ -24,6 +24,93 @@ interrupts, which narrows the family.
 - **Dangerous functions (Linux firmware):** `system`, `popen`, `strcpy`, `sprintf` → check what reaches them.
 - **Emulation:** run functions in Ghidra's emulator, Unicorn, Qiling, or a purpose-built emulator such as the *STM32 Emulator* (Embedsys #111) to observe behavior without hardware.
 
+## Diagrams & algorithms
+
+### Figure 3.1: Cortex-M memory map and vector table
+
+```text
+ 0xFFFFFFFF ┌──────────────────────┐
+            │ System (NVIC, SysTick│ 0xE000E000
+            │ SCB, debug)          │
+ 0xE0000000 ├──────────────────────┤
+            │ External devices     │
+ 0x60000000 ├──────────────────────┤
+            │ Peripherals          │ USART1 0x40013800, GPIOA 0x40010800 (STM32F1)
+ 0x40000000 ├──────────────────────┤
+            │ SRAM                 │ ← initial SP points near the top of this
+ 0x20000000 ├──────────────────────┤
+            │ Code / Flash         │ STM32: 0x08000000 (aliased at 0)
+ 0x00000000 └──────────────────────┘
+
+ Vector table at the start of the image:
+  offset 0x00 : 0x20005000   initial SP    → must fall inside SRAM
+  offset 0x04 : 0x08000145   Reset_Handler → odd (Thumb bit), inside flash
+  offset 0x08 : 0x0800018D   NMI_Handler
+  offset 0x0C : 0x0800018F   HardFault_Handler
+  ...           (16 system + N device IRQ vectors; N identifies the MCU family)
+```
+
+### Algorithm 3.1: Inferring base address and MCU from a raw image
+
+```text
+INFER_LOAD(image):
+    sp, reset = u32(image, 0), u32(image, 4)
+    assert 0x20000000 <= sp < 0x20100000             # SP in SRAM? else not Cortex-M or not at offset 0
+    assert reset & 1 == 1                            # Thumb bit
+    for base in [0x00000000, 0x08000000, 0x10000000, 0x00400000, 0x1A000000]:
+        if base <= (reset & ~1) < base + len(image):
+            candidates.append(base)
+    # count IRQ vectors: entries until the first value that is not (odd and in range)
+    n_vectors = count_while(lambda v: v == 0 or (v & 1 and in_image(v)), words(image))
+    # peripheral fingerprint: constants used as addresses by the code
+    periph = histogram(c for c in literal_pool_constants(image) if 0x40000000 <= c < 0x60000000)
+    family = match_svd_database(periph, n_vectors)   # e.g. 0x40021018 → STM32F1 RCC_APB2ENR
+    return candidates, family
+```
+
+### Figure 3.2: Firmware analysis workflow
+
+```mermaid
+flowchart LR
+    BIN[fw.bin] --> BW[binwalk / EMBA]
+    BW -->|Linux rootfs| LX[Filesystem triage:<br/>passwd, init scripts,<br/>web CGI, keys]
+    BW -->|raw MCU image| RAW[Algorithm 3.1:<br/>base + MCU]
+    LX --> GH[Ghidra on<br/>interesting ELF binaries]
+    RAW --> GH2[Ghidra raw import<br/>+ SVD peripherals]
+    GH --> HUNT
+    GH2 --> HUNT
+    HUNT[Hunt:<br/>strings → xrefs,<br/>crypto constants,<br/>input handlers → sinks]
+    HUNT --> EMU[Emulate / debug<br/>to confirm]
+    EMU --> FIND([Finding])
+```
+
+### Algorithm 3.2: Source-to-sink hunting
+
+```text
+SOURCES = {recv, recvfrom, read(uart_fd), getenv("QUERY_STRING"), USARTx->DR, BLE write callbacks}
+SINKS   = {system, popen, execve, strcpy, sprintf, memcpy(len from input), flash_write}
+
+for each sink call site s:
+    for each argument a of s:
+        if backward_dataflow(a) reaches any SOURCE without a length/charset check:
+            flag(s, path)        # e.g. QUERY_STRING → sprintf(cmd, "ping %s") → system(cmd)
+```
+
+### Figure 3.3: The TCP-32764 backdoor protocol (simplified)
+
+```mermaid
+sequenceDiagram
+    participant A as Attacker on LAN (or WAN on some models)
+    participant R as Router scfgmgr :32764
+    A->>R: header: magic "ScMM" or "MMcS" (endianness), cmd, len, payload
+    alt cmd = 1
+        R-->>A: full config dump (admin password, Wi-Fi keys, PPPoE creds)
+    else cmd = 7
+        R-->>A: output of shell command run as root
+    end
+    Note over R: 2014 "patch": listener only enabled after<br/>a special Ethernet packet (EtherType 0x8888)<br/>→ backdoor hidden, not removed
+```
+
 ## Real-world case studies
 
 ### 1. TCP-32764 router backdoor (Eloi Vanderbeken, 2013; Embedsys #11)

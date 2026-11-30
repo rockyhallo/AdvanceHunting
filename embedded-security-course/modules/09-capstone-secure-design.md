@@ -21,6 +21,100 @@ Contrast this with what you've seen: TCP-32764 (shared backdoor), Mirai (shared
 default passwords), Hyundai IVI (public example key), Siemens S7-1500 (shared keys in
 an unpatchable boot chain).
 
+## Diagrams & algorithms
+
+### Figure 9.1: Reference architecture of a smart lock, with trust boundaries
+
+```mermaid
+flowchart LR
+    subgraph PHYS["Physical boundary: lock housing"]
+        subgraph SOC["MCU / SoC trust boundary"]
+            ROM[Boot ROM + OTP<br/>root key hash]
+            APP[App firmware<br/>MPU-isolated tasks]
+            SE[(Secure element:<br/>device key, PIN check,<br/>attempt counter)]
+        end
+        FLASH[(External SPI flash<br/>encrypted with device key)]
+        KP[Keypad]
+        MOT[Motor driver]
+        RADIO[BLE / Wi-Fi radio]
+    end
+    PHONE[Phone app]
+    CLOUD[Cloud backend:<br/>per-device certs,<br/>authorization, revocation]
+    KP -->|untrusted input| APP
+    RADIO -->|untrusted input| APP
+    APP <--> SE
+    APP <--> FLASH
+    APP --> MOT
+    PHONE <-->|BLE, mutual auth| RADIO
+    RADIO <-->|mTLS| CLOUD
+    ROM -->|verifies| APP
+```
+
+### Figure 9.2: Attack tree for "open the door without authorization"
+
+```mermaid
+flowchart TD
+    G(["GOAL: unlock without authorization"])
+    G --> R[Remote]
+    G --> L[Local radio]
+    G --> P[Physical]
+    R --> R1["Cloud API authz bug<br/>(IDOR on lock ID)"]
+    R --> R2["Malicious OTA update<br/>→ needs signing key"]
+    L --> L1["BLE parser overflow<br/>(Module 4)"]
+    L --> L2["Replay captured<br/>unlock command"]
+    L --> L3["Relay attack on<br/>phone proximity unlock"]
+    P --> P1["UART / SWD console<br/>(Modules 1–2)"]
+    P --> P2["Dump flash → shared key<br/>→ ALL locks (BORE)"]
+    P --> P3["Glitch PIN check<br/>(Module 6)"]
+    P --> P4["Timing attack on PIN<br/>(Module 6)"]
+    P --> P5["Roll back to old<br/>vulnerable firmware (Module 5)"]
+    P --> P6["Mechanical / motor wire<br/>(out of scope for firmware)"]
+
+    R1 -.-> M1[server-side authz tests]
+    R2 -.-> M2[HSM + secure boot]
+    L1 -.-> M3[fuzzing + MPU]
+    L2 -.-> M4[nonce / counter in protocol]
+    L3 -.-> M5[distance bounding / explicit tap]
+    P1 -.-> M6[fused debug lock]
+    P2 -.-> M7[per-device keys + flash encryption]
+    P3 -.-> M8[secure element / hardened code]
+    P4 -.-> M9[constant-time compare]
+    P5 -.-> M10[anti-rollback counter]
+    classDef mit fill:#e6f4ea,stroke:#2e7d32;
+    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M10 mit;
+```
+
+### Algorithm 9.1: Scoring the attack tree to pick what to fix first
+
+```text
+SCORE(node):
+    if node is leaf:
+        node.cost   = estimate(equipment $, expertise, time, physical access needed)
+        node.scales = (node.result affects other devices)          # BORE
+        return node
+    children = [SCORE(c) for c in node.children]
+    if node.type == OR:  node.cost = min(c.cost for c in children)   # attacker picks cheapest
+    if node.type == AND: node.cost = sum(c.cost for c in children)   # must do all
+    node.scales = any(c.scales for c in children if c.cost == node.cost)
+    return node
+
+PRIORITIZE(tree):
+    leaves = sorted(all_leaves(tree), key = λ l: (not l.scales, l.cost))
+    fix leaves in that order until root.cost ≥ value_of_asset and root.scales == False
+```
+
+### Figure 9.3: Secure device lifecycle
+
+```mermaid
+flowchart LR
+    D[Design:<br/>threat model] --> I[Implement:<br/>secure coding,<br/>fuzzing in CI]
+    I --> V[Verify:<br/>pentest, red team]
+    V --> M[Manufacture:<br/>provision per-device keys,<br/>burn fuses, lock debug]
+    M --> O[Operate:<br/>monitor fleet, PSIRT,<br/>signed OTA]
+    O --> E[End of life:<br/>revoke certs,<br/>wipe keys]
+    O -->|vulnerability report| D
+```
+
 ## The secure embedded design checklist (consolidated)
 
 ### Hardware & silicon
