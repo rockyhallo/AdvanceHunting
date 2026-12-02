@@ -2,6 +2,8 @@
 
 > Know how devices get broken, so you can build ones that don't.
 
+🌐 **తెలుగులో చదవండి / Read in Telugu:** [telugu/README.md](telugu/README.md)
+
 This course is built around the reading list curated on the
 [Embedsys Weekly *Hardware Hacking & Embedded Security* topic page](https://embedsysweekly.com/topics/embedded-security/).
 That page groups the best write-ups since 2013 by topic. This course turns them into a
