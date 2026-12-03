@@ -111,6 +111,13 @@ Build a harmless "malicious" pickle, catch it with `scan_model.py`, train a tiny
 backdoored sentiment classifier that flips on a trigger word, and use
 `find_trigger.py` to hunt for the trigger.
 
+## Related case study
+
+➡️ [Source/binary divergence in a VS Code extension](case-study-vsix-source-binary-divergence.md) —
+a real-world example of the same root problem as a malicious model file: a trusted
+distribution channel (here, the VS Code Marketplace) ships a compiled artifact that
+diverges from its publicly reviewable source.
+
 ## Check yourself
 
 1. Why is `safetensors` safe to load while a `.pkl` isn't?

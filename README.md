@@ -27,7 +27,8 @@ locally against deliberately vulnerable toy apps. Nothing needs a cloud API key.
 | 07 | [Automating Red Teaming](tutorials/07-automation.md) | [lab07-automation](labs/lab07-automation) | Continuous testing in CI |
 | 08 | [Full Engagement & Reporting](tutorials/08-engagement.md) | [lab08-engagement](labs/lab08-engagement) | Writing findings that drive fixes |
 
-Also: [Cheat sheet](tutorials/cheatsheet.md) · [Glossary](tutorials/glossary.md)
+Also: [Cheat sheet](tutorials/cheatsheet.md) · [Glossary](tutorials/glossary.md) ·
+[Case study: VS Code extension source/binary divergence](tutorials/case-study-vsix-source-binary-divergence.md)
 
 ## Prerequisites
 
