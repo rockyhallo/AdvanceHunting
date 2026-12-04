@@ -424,3 +424,18 @@ data with app-risk scores. Use it to sanction, monitor or block apps.
 - MITRE ATT&CK T1199 Trusted Relationship: <https://attack.mitre.org/techniques/T1199/>
 - MITRE ATT&CK T1528 Steal Application Access Token: <https://attack.mitre.org/techniques/T1528/>
 - MITRE ATLAS: <https://atlas.mitre.org>
+
+---
+
+## 7. Staying notified
+
+`tools/shadowit_watch.py` runs every 6 hours through
+`.github/workflows/shadowit-watch.yml`. It checks the **CISA KEV catalog**, the
+**NVD CVE API** and security **news RSS feeds** (The Hacker News, BleepingComputer,
+SecurityWeek, Dark Reading) for the products and themes in this case study. For each
+new hit, it opens a GitHub issue labelled `shadow-it-watch`.
+
+- To get email or mobile alerts, go to the repository page and choose **Watch → Custom → Issues**.
+- To track more products, add keywords to `PRODUCT_KEYWORDS` / `NEWS_THEMES`.
+- Optional: add an `NVD_API_KEY` repository secret to get a higher NVD rate limit.
+- To test locally: `python tools/shadowit_watch.py --dry-run --days 7`
