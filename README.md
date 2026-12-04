@@ -28,7 +28,8 @@ locally against deliberately vulnerable toy apps. Nothing needs a cloud API key.
 | 08 | [Full Engagement & Reporting](tutorials/08-engagement.md) | [lab08-engagement](labs/lab08-engagement) | Writing findings that drive fixes |
 
 Also: [Cheat sheet](tutorials/cheatsheet.md) · [Glossary](tutorials/glossary.md) ·
-[Case study: VS Code extension source/binary divergence](tutorials/case-study-vsix-source-binary-divergence.md)
+[Case study: VS Code extension source/binary divergence](tutorials/case-study-vsix-source-binary-divergence.md) ·
+[Case study: Shadow IT & Shadow AI — attacks, CVEs, hunting](tutorials/case-study-shadow-it.md)
 
 ## Prerequisites
 
